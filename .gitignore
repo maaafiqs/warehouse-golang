@@ -16,3 +16,7 @@
 
 # Go workspace file
 go.work
+
+# Local uploads
+public/uploads/*
+!public/uploads/.gitkeep

@@ -1,23 +1,70 @@
 const API_URL = '/api/inventory';
 const LOGS_URL = '/api/inventory/logs';
+const SUPPLIERS_URL = '/api/suppliers';
 
-const tableBody = document.getElementById('tableBody');
-const itemForm = document.getElementById('itemForm');
-const idInput = document.getElementById('itemId');
-const kodeInput = document.getElementById('kodeBarang');
-const namaInput = document.getElementById('namaBarang');
-const kategoriInput = document.getElementById('kategori');
-const stokInput = document.getElementById('stok');
-const hargaInput = document.getElementById('harga');
-const formTitle = document.getElementById('formTitle');
-const btnSubmit = document.getElementById('btnSubmit');
-const btnCancel = document.getElementById('btnCancel');
-const searchInput = document.getElementById('searchInput');
-const kategoriFilter = document.getElementById('kategoriFilter');
-const kategoriList = document.getElementById('kategoriList');
-
+// Global State
 let inventoryData = [];
 let categoryChartInstance = null;
+let currentPage = 1;
+let totalPages = 1;
+const limit = 5;
+
+// ==========================================
+// AUTHENTICATION & INITIALIZATION
+// ==========================================
+function getAuthHeaders() {
+    const token = localStorage.getItem('token');
+    return { 'Authorization': `Bearer ${token}` };
+}
+
+function checkAuth() {
+    const token = localStorage.getItem('token');
+    if (!token) {
+        document.getElementById('loginScreen').classList.add('active');
+        document.getElementById('appScreen').style.display = 'none';
+        return false;
+    }
+    document.getElementById('loginScreen').classList.remove('active');
+    document.getElementById('appScreen').style.display = 'block';
+    return true;
+}
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('btnLogin');
+    const err = document.getElementById('loginError');
+    const u = document.getElementById('loginUsername').value;
+    const p = document.getElementById('loginPassword').value;
+
+    btn.textContent = "Loading...";
+    try {
+        const res = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: u, password: p })
+        });
+        const data = await res.json();
+        
+        if (res.ok) {
+            localStorage.setItem('token', data.token);
+            err.style.display = 'none';
+            initApp();
+        } else {
+            err.textContent = data.message;
+            err.style.display = 'block';
+        }
+    } catch (error) {
+        err.textContent = "Server error!";
+        err.style.display = 'block';
+    } finally {
+        btn.textContent = "Masuk";
+    }
+});
+
+function logout() {
+    localStorage.removeItem('token');
+    checkAuth();
+}
 
 // ==========================================
 // UTILITY FUNCTIONS
@@ -25,118 +72,259 @@ let categoryChartInstance = null;
 const formatRupiah = (number) => {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(number);
 };
-
 const formatDate = (dateString) => {
     const d = new Date(dateString);
     return `${d.toLocaleDateString('id-ID')} ${d.toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}`;
 };
-
 function generateCode() {
     const year = new Date().getFullYear();
     const randomNum = Math.floor(1000 + Math.random() * 9000);
-    kodeInput.value = `PRD-${year}-${randomNum}`;
+    document.getElementById('kodeBarang').value = `PRD-${year}-${randomNum}`;
 }
 
 // ==========================================
-// EXPORT CSV
+// QR CODE & MODALS
 // ==========================================
-function exportCSV() {
-    if (inventoryData.length === 0) {
-        alert("Tidak ada data untuk diekspor.");
+function openModal(id) { document.getElementById(id).style.display = 'flex'; }
+function closeModal(id) { document.getElementById(id).style.display = 'none'; }
+
+function showQRCode(kode) {
+    document.getElementById('qrKodeText').textContent = kode;
+    new QRious({
+        element: document.getElementById('qrCanvas'),
+        value: kode,
+        size: 200,
+        background: 'white',
+        foreground: 'black'
+    });
+    openModal('qrModal');
+}
+
+// ==========================================
+// IMAGE PREVIEW
+// ==========================================
+function previewImage(input) {
+    const preview = document.getElementById('imagePreview');
+    const text = document.getElementById('imagePreviewText');
+    if (input.files && input.files[0]) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            preview.src = e.target.result;
+            preview.style.display = 'block';
+            text.style.display = 'none';
+        }
+        reader.readAsDataURL(input.files[0]);
+    }
+}
+
+// ==========================================
+// SUPPLIERS CRUD
+// ==========================================
+async function fetchSuppliers() {
+    try {
+        const res = await fetch(SUPPLIERS_URL, { headers: getAuthHeaders() });
+        if (!res.ok) return;
+        const suppliers = await res.json();
+        
+        // Update Modal Table
+        const tbody = document.getElementById('supplierTableBody');
+        tbody.innerHTML = suppliers.map(s => `
+            <tr>
+                <td>${s.nama}</td>
+                <td>${s.kontak}</td>
+                <td><button onclick="deleteSupplier(${s.id})" class="btn-danger" style="padding:0.2rem 0.5rem">Hapus</button></td>
+            </tr>
+        `).join('');
+
+        // Update Dropdown Form
+        const select = document.getElementById('supplierSelect');
+        const currVal = select.value;
+        select.innerHTML = '<option value="">-- Pilih Supplier --</option>' + 
+            suppliers.map(s => `<option value="${s.id}">${s.nama}</option>`).join('');
+        select.value = currVal;
+    } catch(e) {}
+}
+
+document.getElementById('supplierForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nama = document.getElementById('suppNama').value;
+    const kontak = document.getElementById('suppKontak').value;
+    try {
+        await fetch(SUPPLIERS_URL, {
+            method: 'POST',
+            headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nama, kontak, alamat: '' })
+        });
+        document.getElementById('suppNama').value = '';
+        document.getElementById('suppKontak').value = '';
+        fetchSuppliers();
+    } catch(e) { alert("Gagal"); }
+});
+
+async function deleteSupplier(id) {
+    if(!confirm('Hapus supplier ini?')) return;
+    await fetch(`${SUPPLIERS_URL}/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
+    fetchSuppliers();
+}
+
+function openSupplierModal() {
+    fetchSuppliers();
+    openModal('supplierModal');
+}
+
+// ==========================================
+// MAIN INVENTORY CRUD & PAGINATION
+// ==========================================
+async function fetchItems() {
+    const search = document.getElementById('searchInput').value;
+    try {
+        const res = await fetch(`${API_URL}?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}`, {
+            headers: getAuthHeaders()
+        });
+        if (res.status === 401) return logout();
+        if (!res.ok) throw new Error('Fetch failed');
+        
+        const responseData = await res.json();
+        inventoryData = responseData.data;
+        totalPages = responseData.total_pages || 1;
+        
+        renderTable(inventoryData);
+        updatePaginationUI();
+        updateAnalytics(inventoryData); // Note: ideally analytics should pull all data, but we use page data for simplicity
+        fetchLogs();
+    } catch (e) {
+        document.getElementById('tableBody').innerHTML = `<tr><td colspan="5" style="color:red;text-align:center;">Gagal terhubung ke server</td></tr>`;
+    }
+}
+
+function changePage(delta) {
+    const newPage = currentPage + delta;
+    if (newPage >= 1 && newPage <= totalPages) {
+        currentPage = newPage;
+        fetchItems();
+    }
+}
+
+function updatePaginationUI() {
+    document.getElementById('pageInfo').textContent = `Halaman ${currentPage} dari ${totalPages}`;
+    document.getElementById('btnPrevPage').disabled = currentPage === 1;
+    document.getElementById('btnNextPage').disabled = currentPage === totalPages;
+}
+
+document.getElementById('searchInput').addEventListener('keyup', (e) => {
+    currentPage = 1;
+    fetchItems();
+});
+
+function renderTable(items) {
+    const tb = document.getElementById('tableBody');
+    if (!items || items.length === 0) {
+        tb.innerHTML = '<tr><td colspan="5"><div class="empty-state">Data tidak ditemukan.</div></td></tr>';
         return;
     }
-    
-    // Header CSV
-    let csvContent = "ID,Kode Barang,Nama Barang,Kategori,Stok,Harga Satuan\n";
-    
-    // Baris data
-    inventoryData.forEach(item => {
-        // Escape quotes jika ada koma di nama barang dsb
-        const nama = `"${item.nama_barang.replace(/"/g, '""')}"`;
-        const row = [item.id, item.kode_barang, nama, item.kategori, item.stok, item.harga];
-        csvContent += row.join(",") + "\n";
-    });
 
-    // Create Blob and Download URL
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `Data_Inventaris_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    tb.innerHTML = items.map(item => {
+        const badgeClass = item.stok > 10 ? 'badge-stok-aman' : 'badge-stok-kritis';
+        const imgSrc = item.image_url ? item.image_url : "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='50' height='50' fill='%2394a3b8'><rect width='50' height='50' fill='%231e293b'/><text x='50%' y='50%' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-size='10'>No Img</text></svg>";
+        
+        return `
+            <tr>
+                <td><img src="${imgSrc}" class="item-thumbnail"></td>
+                <td style="font-weight: 500;">
+                    ${item.nama_barang}
+                    <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 0.2rem;">
+                        [${item.kode_barang}] - ${item.kategori}
+                    </div>
+                </td>
+                <td><span style="color: #6ee7b7; font-weight: 600;">${formatRupiah(item.harga)}</span></td>
+                <td><span class="badge ${badgeClass}">${item.stok}</span></td>
+                <td>
+                    <div class="actions">
+                        <button onclick="showQRCode('${item.kode_barang}')" class="btn-qr" title="QR Code">
+                            <svg width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path d="M2 2h4v4H2V2ZM1 1v6h6V1H1Zm2 2v2h2V3H3Zm0 8h4v4H3v-4Zm-1-1v6h6v-6H2Zm2 2v2h2v-2H4Zm7-9h4v4h-4V2Zm-1-1v6h6V1h-6Zm2 2v2h2V3h-2ZM9 9h2v2H9V9Zm3 0h2v2h-2V9Zm-3 3h2v2H9v-2Zm3 0h2v4h-2v-4Z"/></svg>
+                        </button>
+                        <button onclick="editItem(${item.id}, '${item.kode_barang}', '${item.nama_barang}', '${item.kategori}', ${item.stok}, ${item.harga}, ${item.supplier_id || ''})" class="btn-edit">Edit</button>
+                        <button onclick="deleteItem(${item.id})" class="btn-danger">Hapus</button>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }).join('');
 }
 
-// ==========================================
-// ANALYTICS & LOGS (CHART & HISTORY)
-// ==========================================
-function updateAnalytics(items) {
-    // 1. Hitung kategori untuk Chart dan isi dropdown filter
-    const categoryCounts = {};
-    items.forEach(item => {
-        categoryCounts[item.kategori] = (categoryCounts[item.kategori] || 0) + 1;
-    });
-
-    const labels = Object.keys(categoryCounts);
-    const data = Object.values(categoryCounts);
-
-    // Update Dropdown Filter Kategori & Datalist Autocomplete
-    const currentFilterVal = kategoriFilter.value;
-    kategoriFilter.innerHTML = '<option value="">Semua Kategori</option>';
-    kategoriList.innerHTML = '';
+document.getElementById('itemForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('itemId').value;
+    const btnSubmit = document.getElementById('btnSubmit');
     
-    labels.forEach(cat => {
-        kategoriFilter.innerHTML += `<option value="${cat}">${cat}</option>`;
-        kategoriList.innerHTML += `<option value="${cat}">`;
-    });
-    kategoriFilter.value = currentFilterVal; // Restore filter selection if any
-
-    // Render Chart
-    const ctx = document.getElementById('categoryChart').getContext('2d');
-    if (categoryChartInstance) {
-        categoryChartInstance.destroy(); // Hancurkan chart lama sebelum buat baru
+    // Gunakan FormData karena ada file upload
+    const formData = new FormData();
+    formData.append('kode_barang', document.getElementById('kodeBarang').value);
+    formData.append('nama_barang', document.getElementById('namaBarang').value);
+    formData.append('kategori', document.getElementById('kategori').value);
+    formData.append('stok', document.getElementById('stok').value);
+    formData.append('harga', document.getElementById('harga').value);
+    formData.append('supplier_id', document.getElementById('supplierSelect').value);
+    
+    const fileInput = document.getElementById('itemImage');
+    if (fileInput.files.length > 0) {
+        formData.append('image', fileInput.files[0]);
     }
-    
-    categoryChartInstance = new Chart(ctx, {
-        type: 'doughnut',
-        data: {
-            labels: labels,
-            datasets: [{
-                data: data,
-                backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'],
-                borderWidth: 0,
-                hoverOffset: 4
-            }]
-        },
-        options: {
-            responsive: true,
-            plugins: {
-                legend: { position: 'bottom', labels: { color: '#94a3b8', font: { family: 'Inter', size: 10 } } }
-            },
-            cutout: '70%'
-        }
-    });
 
-    // 2. Update Widget Statistik
-    const totalItems = items.length;
-    let totalValue = 0;
-    let criticalStock = 0;
+    try {
+        btnSubmit.textContent = "Menyimpan...";
+        const res = await fetch(id ? `${API_URL}/${id}` : API_URL, {
+            method: id ? 'PUT' : 'POST',
+            headers: getAuthHeaders(),
+            body: formData // tidak perlu Content-Type khusus, browser otomatis atur multipart
+        });
 
-    items.forEach(item => {
-        totalValue += (item.harga * item.stok);
-        if (item.stok <= 10) criticalStock++;
-    });
+        if (res.ok) { 
+            resetForm(); 
+            fetchItems();
+        } else { alert('Gagal menyimpan data.'); }
+    } catch (error) { alert('Terjadi kesalahan koneksi.'); } 
+    finally { btnSubmit.textContent = id ? "Update Data" : "Simpan Data"; }
+});
 
-    document.getElementById('statTotalItem').textContent = totalItems;
-    document.getElementById('statTotalValue').textContent = formatRupiah(totalValue);
-    document.getElementById('statCritical').textContent = criticalStock;
+async function deleteItem(id) {
+    if (!confirm('Hapus item ini?')) return;
+    await fetch(`${API_URL}/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
+    fetchItems();
 }
 
+function editItem(id, kode, nama, kategori, stok, harga, supplier_id) {
+    document.getElementById('itemId').value = id; 
+    document.getElementById('kodeBarang').value = kode; 
+    document.getElementById('namaBarang').value = nama;
+    document.getElementById('kategori').value = kategori; 
+    document.getElementById('stok').value = stok; 
+    document.getElementById('harga').value = harga;
+    document.getElementById('supplierSelect').value = supplier_id || '';
+    
+    document.getElementById('formTitle').innerHTML = 'Edit Item';
+    document.getElementById('btnSubmit').textContent = "Update Data";
+    document.getElementById('btnCancel').style.display = "block";
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function resetForm() {
+    document.getElementById('itemForm').reset();
+    document.getElementById('itemId').value = '';
+    document.getElementById('imagePreview').style.display = 'none';
+    document.getElementById('imagePreviewText').style.display = 'block';
+    
+    document.getElementById('formTitle').innerHTML = 'Tambah Item';
+    document.getElementById('btnSubmit').textContent = "Simpan Data";
+    document.getElementById('btnCancel').style.display = "none";
+}
+
+// ==========================================
+// LOGS & CHARTS
+// ==========================================
 async function fetchLogs() {
     try {
-        const res = await fetch(LOGS_URL);
+        const res = await fetch(LOGS_URL, { headers: getAuthHeaders() });
         if (!res.ok) return;
         const logs = await res.json();
         const logsContainer = document.getElementById('historyLogs');
@@ -147,144 +335,62 @@ async function fetchLogs() {
         }
 
         logsContainer.innerHTML = logs.map(log => {
-            let typeClass = '';
-            if (log.action === 'HAPUS') typeClass = 'log-danger';
-            else if (log.action === 'UPDATE DATA') typeClass = 'log-warning';
-            
-            return `
-                <div class="log-item ${typeClass}">
-                    <strong>[${log.action}]</strong> ${log.item_name} (Qty: ${log.quantity})
-                    <span class="log-time">${formatDate(log.timestamp)}</span>
-                </div>
-            `;
+            let typeClass = log.action === 'HAPUS' ? 'log-danger' : log.action === 'UPDATE DATA' ? 'log-warning' : '';
+            return `<div class="log-item ${typeClass}"><strong>[${log.action}]</strong> ${log.item_name} (Qty: ${log.quantity})<span class="log-time">${formatDate(log.timestamp)}</span></div>`;
         }).join('');
-    } catch (e) {
-        console.error("Gagal mengambil log:", e);
-    }
+    } catch (e) {}
 }
 
-// ==========================================
-// INVENTORY TABLE & CRUD LOGIC
-// ==========================================
-function renderTable(items) {
-    if (!items || items.length === 0) {
-        tableBody.innerHTML = '<tr><td colspan="5"><div class="empty-state">Data inventaris kosong atau tidak ditemukan.</div></td></tr>';
-        return;
-    }
+function updateAnalytics(items) {
+    const categoryCounts = {};
+    let totalValue = 0, criticalStock = 0;
 
-    tableBody.innerHTML = items.map(item => {
-        const badgeClass = item.stok > 10 ? 'badge-stok-aman' : 'badge-stok-kritis';
-        return `
-            <tr>
-                <td><strong style="color: #94a3b8;">${item.kode_barang}</strong></td>
-                <td style="font-weight: 500;">
-                    ${item.nama_barang}
-                    <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 0.2rem;">${item.kategori}</div>
-                </td>
-                <td><span style="color: #6ee7b7; font-weight: 600;">${formatRupiah(item.harga)}</span></td>
-                <td><span class="badge ${badgeClass}">${item.stok} Unit</span></td>
-                <td>
-                    <div class="actions">
-                        <button onclick="editItem(${item.id}, '${item.kode_barang}', '${item.nama_barang}', '${item.kategori}', ${item.stok}, ${item.harga})" class="btn-edit">Edit</button>
-                        <button onclick="deleteItem(${item.id})" class="btn-danger">Hapus</button>
-                    </div>
-                </td>
-            </tr>
-        `;
-    }).join('');
-}
-
-async function fetchItems() {
-    try {
-        const response = await fetch(API_URL);
-        if (!response.ok) throw new Error('Network response error');
-        inventoryData = await response.json();
-        
-        filterTable(); // Render according to current filters
-        updateAnalytics(inventoryData);
-        fetchLogs();
-    } catch (error) {
-        tableBody.innerHTML = `<tr><td colspan="5" style="color:#ef4444;text-align:center;">Gagal terhubung ke server. Pastikan Go Fiber berjalan.</td></tr>`;
-    }
-}
-
-function filterTable() {
-    const searchTerm = searchInput.value.toLowerCase();
-    const catFilter = kategoriFilter.value;
-    
-    const filtered = inventoryData.filter(item => {
-        const matchSearch = item.nama_barang.toLowerCase().includes(searchTerm) || 
-                            item.kode_barang.toLowerCase().includes(searchTerm);
-        const matchCat = catFilter === "" || item.kategori === catFilter;
-        return matchSearch && matchCat;
+    items.forEach(item => {
+        categoryCounts[item.kategori] = (categoryCounts[item.kategori] || 0) + 1;
+        totalValue += (item.harga * item.stok);
+        if (item.stok <= 10) criticalStock++;
     });
+
+    const labels = Object.keys(categoryCounts);
+    const data = Object.values(categoryCounts);
+
+    const ctx = document.getElementById('categoryChart').getContext('2d');
+    if (categoryChartInstance) categoryChartInstance.destroy();
     
-    renderTable(filtered);
+    categoryChartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+            labels: labels,
+            datasets: [{ data: data, backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'], borderWidth: 0 }]
+        },
+        options: { plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8', font: { size: 10 } } } }, cutout: '70%' }
+    });
+
+    document.getElementById('statTotalItem').textContent = items.length; // Per page for now
+    document.getElementById('statTotalValue').textContent = formatRupiah(totalValue);
+    document.getElementById('statCritical').textContent = criticalStock;
 }
 
-searchInput.addEventListener('keyup', filterTable);
+function exportCSV() {
+    if (inventoryData.length === 0) return alert("Tidak ada data.");
+    let csvContent = "ID,Kode,Nama,Kategori,Stok,Harga\n" + 
+        inventoryData.map(i => `${i.id},${i.kode_barang},"${i.nama_barang}",${i.kategori},${i.stok},${i.harga}`).join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `Data_Inventaris.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
 
-itemForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const id = idInput.value;
-    const data = {
-        kode_barang: kodeInput.value,
-        nama_barang: namaInput.value,
-        kategori: kategoriInput.value,
-        stok: parseInt(stokInput.value),
-        harga: parseInt(hargaInput.value)
-    };
-
-    try {
-        btnSubmit.textContent = "Menyimpan...";
-        const res = await fetch(id ? `${API_URL}/${id}` : API_URL, {
-            method: id ? 'PUT' : 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-        });
-
-        if (res.ok) { 
-            resetForm(); 
-            fetchItems();
-        } else {
-            alert('Gagal menyimpan data.');
-        }
-    } catch (error) { 
-        alert('Terjadi kesalahan koneksi.'); 
-    } finally { 
-        btnSubmit.textContent = id ? "Update Data" : "Simpan Data"; 
+// ==========================================
+// BOOTSTRAP
+// ==========================================
+function initApp() {
+    if (checkAuth()) {
+        fetchItems();
+        fetchSuppliers();
     }
-});
-
-async function deleteItem(id) {
-    if (!confirm('Hapus item ini dari sistem? (Akan dicatat di Log)')) return;
-    try {
-        if ((await fetch(`${API_URL}/${id}`, { method: 'DELETE' })).ok) {
-            fetchItems();
-        } else {
-            alert('Gagal menghapus data.');
-        }
-    } catch (error) {}
 }
-
-function editItem(id, kode, nama, kategori, stok, harga) {
-    idInput.value = id; kodeInput.value = kode; namaInput.value = nama;
-    kategoriInput.value = kategori; stokInput.value = stok; hargaInput.value = harga;
-    
-    formTitle.innerHTML = '<svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg> Edit Item';
-    btnSubmit.textContent = "Update Data";
-    btnCancel.style.display = "block";
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-function resetForm() {
-    idInput.value = ''; kodeInput.value = ''; namaInput.value = ''; 
-    kategoriInput.value = ''; stokInput.value = ''; hargaInput.value = '';
-    
-    formTitle.innerHTML = '<svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 14.66V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5.34"></path><polygon points="18 2 22 6 12 16 8 16 8 12 18 2"></polygon></svg> Tambah Item';
-    btnSubmit.textContent = "Simpan Data";
-    btnCancel.style.display = "none";
-}
-
-// Initialize
-fetchItems();
+initApp();
