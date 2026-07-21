@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistem Manajemen Inventaris - Golang</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <header>
+        <h1>Warehouse Hub PRO</h1>
+        <p class="subtitle">Sistem Manajemen Inventaris Pabrik Berbasis Golang</p>
+    </header>
+
+    <!-- Dashboard Widget Section -->
+    <div class="dashboard-stats">
+        <div class="stat-card">
+            <h3>Total Item Tersimpan</h3>
+            <p id="statTotalItem">0</p>
+        </div>
+        <div class="stat-card">
+            <h3>Total Nilai Aset</h3>
+            <p id="statTotalValue">Rp 0</p>
+        </div>
+        <div class="stat-card" style="border-left-color: var(--danger);">
+            <h3>Stok Menipis (Kritis)</h3>
+            <p id="statCritical" style="color: #fca5a5;">0</p>
+        </div>
+    </div>
+
+    <!-- Analytics & Logs Section -->
+    <div class="analytics-container">
+        <div class="glass-panel" style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
+            <h3 style="margin-bottom: 1rem; width: 100%; text-align: left; font-size: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.5rem;">Distribusi Kategori</h3>
+            <div style="width: 100%; max-width: 250px;">
+                <canvas id="categoryChart"></canvas>
+            </div>
+        </div>
+        <div class="glass-panel" style="overflow: hidden; display: flex; flex-direction: column;">
+            <h3 style="margin-bottom: 1rem; font-size: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.5rem;">Log Riwayat Inventaris</h3>
+            <div id="historyLogs" class="logs-container">
+                <div style="text-align:center; font-size: 0.8rem; color: var(--text-muted);">Memuat log...</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- Form Panel -->
+        <div class="glass-panel">
+            <h2 id="formTitle">
+                <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 14.66V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5.34"></path><polygon points="18 2 22 6 12 16 8 16 8 12 18 2"></polygon></svg>
+                Tambah Item
+            </h2>
+            <form id="itemForm">
+                <input type="hidden" id="itemId">
+                <div class="form-group">
+                    <label>Kode Barang</label>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <input type="text" id="kodeBarang" placeholder="Contoh: PRD-001" required autocomplete="off">
+                        <button type="button" class="btn-secondary" style="margin-top: 0; width: auto; padding: 0 1rem;" onclick="generateCode()" title="Generate Kode Otomatis">⚙️</button>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Nama Barang</label>
+                    <input type="text" id="namaBarang" placeholder="Contoh: Baut Baja 10mm" required autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label>Kategori</label>
+                    <input type="text" id="kategori" placeholder="Contoh: Hardware" required autocomplete="off" list="kategoriList">
+                    <datalist id="kategoriList">
+                        <!-- Opsi diisi dari JS -->
+                    </datalist>
+                </div>
+                <div class="row-2">
+                    <div class="form-group">
+                        <label>Stok</label>
+                        <input type="number" id="stok" placeholder="0" required min="0">
+                    </div>
+                    <div class="form-group">
+                        <label>Harga Satuan (Rp)</label>
+                        <input type="number" id="harga" placeholder="0" required min="0">
+                    </div>
+                </div>
+                <button type="submit" class="btn-primary" id="btnSubmit">Simpan Data</button>
+                <button type="button" class="btn-secondary" style="display: none;" id="btnCancel" onclick="resetForm()">Batal Edit</button>
+            </form>
+        </div>
+
+        <!-- List Panel -->
+        <div class="glass-panel" style="padding-right: 1rem;">
+            <div class="table-header-controls">
+                <h2 style="margin: 0; border: none; padding: 0; min-width: max-content;">
+                    <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+                    Daftar Inventaris
+                </h2>
+                <div class="control-group">
+                    <select id="kategoriFilter" class="custom-select" onchange="filterTable()">
+                        <option value="">Semua Kategori</option>
+                    </select>
+                    <div class="search-box">
+                        <input type="text" id="searchInput" placeholder="Cari nama barang..." autocomplete="off">
+                    </div>
+                    <button class="btn-export" onclick="exportCSV()">Ekspor CSV 📥</button>
+                </div>
+            </div>
+            <div class="table-wrapper">
+                <table id="inventoryTable">
+                    <thead>
+                        <tr>
+                            <th>Kode</th>
+                            <th>Item</th>
+                            <th>Harga Satuan</th>
+                            <th>Stok</th>
+                            <th>Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody">
+                        <tr><td colspan="5" style="text-align:center;">Memuat data...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    
+    <script src="script.js"></script>
+</body>
+</html>
