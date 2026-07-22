@@ -26,6 +26,7 @@ type User struct {
 	ID           int    `json:"id"`
 	Username     string `json:"username"`
 	PasswordHash string `json:"-"`
+	Role         string `json:"role"`
 }
 
 type Supplier struct {
@@ -36,16 +37,17 @@ type Supplier struct {
 }
 
 type Inventory struct {
-	ID         int            `json:"id"`
-	KodeBarang string         `json:"kode_barang"`
-	NamaBarang string         `json:"nama_barang"`
-	Kategori   string         `json:"kategori"`
-	Stok       int            `json:"stok"`
-	Harga      int            `json:"harga"`
-	SupplierID sql.NullInt64  `json:"-"`
-	SuppIDJSON *int           `json:"supplier_id"`
-	ImageURL   sql.NullString `json:"-"`
-	ImgURLJSON string         `json:"image_url"`
+	ID          int            `json:"id"`
+	KodeBarang  string         `json:"kode_barang"`
+	NamaBarang  string         `json:"nama_barang"`
+	Kategori    string         `json:"kategori"`
+	Stok        int            `json:"stok"`
+	StokMinimum int            `json:"stok_minimum"`
+	Harga       int            `json:"harga"`
+	SupplierID  sql.NullInt64  `json:"-"`
+	SuppIDJSON  *int           `json:"supplier_id"`
+	ImageURL    sql.NullString `json:"-"`
+	ImgURLJSON  string         `json:"image_url"`
 }
 
 type InventoryLog struct {
@@ -54,6 +56,18 @@ type InventoryLog struct {
 	ItemName  string `json:"item_name"`
 	Quantity  int    `json:"quantity"`
 	Timestamp string `json:"timestamp"`
+}
+
+type Transaction struct {
+	ID          int     `json:"id"`
+	InventoryID int     `json:"inventory_id"`
+	ItemName    string  `json:"item_name"`
+	Tipe        string  `json:"tipe"`
+	Quantity    int     `json:"quantity"`
+	Keterangan  string  `json:"keterangan"`
+	Timestamp   string  `json:"timestamp"`
+	UserID      *int    `json:"user_id"`
+	Username    string  `json:"username"`
 }
 
 func initDatabase() {
@@ -78,8 +92,10 @@ func initDatabase() {
 	db.Exec(`CREATE TABLE IF NOT EXISTS users (
 		id INT AUTO_INCREMENT PRIMARY KEY,
 		username VARCHAR(50) NOT NULL UNIQUE,
-		password_hash VARCHAR(255) NOT NULL
+		password_hash VARCHAR(255) NOT NULL,
+		role VARCHAR(20) DEFAULT 'staff'
 	);`)
+	db.Exec("ALTER TABLE users ADD COLUMN role VARCHAR(20) DEFAULT 'staff';")
 
 	// 2. Suppliers
 	db.Exec(`CREATE TABLE IF NOT EXISTS suppliers (
@@ -96,6 +112,7 @@ func initDatabase() {
 		nama_barang VARCHAR(100) NOT NULL,
 		kategori VARCHAR(50) NOT NULL,
 		stok INT NOT NULL DEFAULT 0,
+		stok_minimum INT NOT NULL DEFAULT 0,
 		harga INT NOT NULL DEFAULT 0,
 		image_url VARCHAR(255) DEFAULT '',
 		supplier_id INT DEFAULT NULL,
@@ -106,6 +123,7 @@ func initDatabase() {
 	db.Exec("ALTER TABLE inventory ADD COLUMN harga INT NOT NULL DEFAULT 0;")
 	db.Exec("ALTER TABLE inventory ADD COLUMN image_url VARCHAR(255) DEFAULT '';")
 	db.Exec("ALTER TABLE inventory ADD COLUMN supplier_id INT DEFAULT NULL;")
+	db.Exec("ALTER TABLE inventory ADD COLUMN stok_minimum INT NOT NULL DEFAULT 0;")
 
 	// 4. Logs
 	db.Exec(`CREATE TABLE IF NOT EXISTS inventory_logs (
@@ -116,12 +134,25 @@ func initDatabase() {
 		timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 	);`)
 
+	// 5. Transactions
+	db.Exec(`CREATE TABLE IF NOT EXISTS transactions (
+		id INT AUTO_INCREMENT PRIMARY KEY,
+		inventory_id INT,
+		tipe VARCHAR(10) NOT NULL,
+		quantity INT NOT NULL,
+		keterangan TEXT,
+		timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		user_id INT,
+		FOREIGN KEY (inventory_id) REFERENCES inventory(id) ON DELETE CASCADE,
+		FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+	);`)
+
 	// Insert Default Admin
 	var count int
 	db.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
 	if count == 0 {
 		hashed, _ := bcrypt.GenerateFromPassword([]byte("admin123"), bcrypt.DefaultCost)
-		db.Exec("INSERT INTO users (username, password_hash) VALUES (?, ?)", "admin", string(hashed))
+		db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)", "admin", string(hashed), "admin")
 		fmt.Println("User default dibuat: admin / admin123")
 	}
 
@@ -148,6 +179,18 @@ func AuthRequired(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"message": "Unauthorized, invalid token"})
 	}
 
+	claims := token.Claims.(jwt.MapClaims)
+	c.Locals("user_id", claims["user_id"])
+	c.Locals("role", claims["role"])
+
+	return c.Next()
+}
+
+func AdminRequired(c *fiber.Ctx) error {
+	role := c.Locals("role")
+	if role != "admin" {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"message": "Akses ditolak, butuh hak Admin"})
+	}
 	return c.Next()
 }
 
@@ -173,7 +216,7 @@ func main() {
 		}
 
 		var user User
-		err := db.QueryRow("SELECT id, username, password_hash FROM users WHERE username = ?", req.Username).Scan(&user.ID, &user.Username, &user.PasswordHash)
+		err := db.QueryRow("SELECT id, username, password_hash, role FROM users WHERE username = ?", req.Username).Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Role)
 		if err != nil {
 			return c.Status(401).JSON(fiber.Map{"message": "Username atau Password salah!"})
 		}
@@ -185,6 +228,7 @@ func main() {
 		// Create token
 		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 			"user_id": user.ID,
+			"role":    user.Role,
 			"exp":     time.Now().Add(time.Hour * 24).Unix(),
 		})
 
@@ -192,6 +236,7 @@ func main() {
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"message": "Gagal generate token"})
 		}
+
 
 		return c.JSON(fiber.Map{
 			"message": "Login sukses",
@@ -256,7 +301,7 @@ func main() {
 		db.QueryRow("SELECT COUNT(*) FROM inventory WHERE nama_barang LIKE ? OR kode_barang LIKE ?", searchQuery, searchQuery).Scan(&total)
 
 		rows, err := db.Query(`
-			SELECT id, kode_barang, nama_barang, kategori, stok, harga, image_url, supplier_id 
+			SELECT id, kode_barang, nama_barang, kategori, stok, stok_minimum, harga, image_url, supplier_id 
 			FROM inventory 
 			WHERE nama_barang LIKE ? OR kode_barang LIKE ? 
 			ORDER BY id DESC LIMIT ? OFFSET ?`, 
@@ -269,7 +314,7 @@ func main() {
 		var items []Inventory
 		for rows.Next() {
 			var i Inventory
-			if err := rows.Scan(&i.ID, &i.KodeBarang, &i.NamaBarang, &i.Kategori, &i.Stok, &i.Harga, &i.ImageURL, &i.SupplierID); err != nil {
+			if err := rows.Scan(&i.ID, &i.KodeBarang, &i.NamaBarang, &i.Kategori, &i.Stok, &i.StokMinimum, &i.Harga, &i.ImageURL, &i.SupplierID); err != nil {
 				return c.Status(500).SendString(err.Error())
 			}
 			
@@ -301,6 +346,7 @@ func main() {
 		nama := c.FormValue("nama_barang")
 		kategori := c.FormValue("kategori")
 		stok, _ := strconv.Atoi(c.FormValue("stok"))
+		stok_minimum, _ := strconv.Atoi(c.FormValue("stok_minimum"))
 		harga, _ := strconv.Atoi(c.FormValue("harga"))
 		supplierIDStr := c.FormValue("supplier_id")
 
@@ -320,8 +366,8 @@ func main() {
 			}
 		}
 
-		result, err := db.Exec(`INSERT INTO inventory (kode_barang, nama_barang, kategori, stok, harga, supplier_id, image_url) 
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, kode, nama, kategori, stok, harga, suppID, imageURL)
+		result, err := db.Exec(`INSERT INTO inventory (kode_barang, nama_barang, kategori, stok, stok_minimum, harga, supplier_id, image_url) 
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, kode, nama, kategori, stok, stok_minimum, harga, suppID, imageURL)
 		
 		if err != nil {
 			return c.Status(500).SendString(err.Error())
@@ -339,6 +385,7 @@ func main() {
 		nama := c.FormValue("nama_barang")
 		kategori := c.FormValue("kategori")
 		stok, _ := strconv.Atoi(c.FormValue("stok"))
+		stok_minimum, _ := strconv.Atoi(c.FormValue("stok_minimum"))
 		harga, _ := strconv.Atoi(c.FormValue("harga"))
 		supplierIDStr := c.FormValue("supplier_id")
 
@@ -362,8 +409,8 @@ func main() {
 			}
 		}
 
-		db.Exec(`UPDATE inventory SET kode_barang = ?, nama_barang = ?, kategori = ?, stok = ?, harga = ?, supplier_id = ?, image_url = ? WHERE id = ?`,
-			kode, nama, kategori, stok, harga, suppID, imageURL, id)
+		db.Exec(`UPDATE inventory SET kode_barang = ?, nama_barang = ?, kategori = ?, stok = ?, stok_minimum = ?, harga = ?, supplier_id = ?, image_url = ? WHERE id = ?`,
+			kode, nama, kategori, stok, stok_minimum, harga, suppID, imageURL, id)
 
 		recordLog("UPDATE DATA", nama, stok)
 		return c.JSON(fiber.Map{"message": "Data berhasil diupdate!"})
@@ -399,6 +446,164 @@ func main() {
 			logs = []InventoryLog{}
 		}
 		return c.JSON(logs)
+	})
+
+	// ====================
+	// USERS (Admin Only)
+	// ====================
+	api.Get("/users", AdminRequired, func(c *fiber.Ctx) error {
+		rows, err := db.Query("SELECT id, username, role FROM users")
+		if err != nil {
+			return c.Status(500).SendString(err.Error())
+		}
+		defer rows.Close()
+
+		var users []User
+		for rows.Next() {
+			var u User
+			rows.Scan(&u.ID, &u.Username, &u.Role)
+			users = append(users, u)
+		}
+		if users == nil {
+			users = []User{}
+		}
+		return c.JSON(users)
+	})
+
+	api.Post("/users", AdminRequired, func(c *fiber.Ctx) error {
+		type CreateUserReq struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+			Role     string `json:"role"`
+		}
+		req := new(CreateUserReq)
+		if err := c.BodyParser(req); err != nil {
+			return c.Status(400).SendString(err.Error())
+		}
+		hashed, _ := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+		role := req.Role
+		if role == "" {
+			role = "staff"
+		}
+		_, err := db.Exec("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)", req.Username, string(hashed), role)
+		if err != nil {
+			return c.Status(500).JSON(fiber.Map{"message": "Gagal menambah user, mungkin username sudah ada"})
+		}
+		return c.Status(201).JSON(fiber.Map{"message": "User berhasil ditambah"})
+	})
+
+	api.Delete("/users/:id", AdminRequired, func(c *fiber.Ctx) error {
+		id := c.Params("id")
+		db.Exec("DELETE FROM users WHERE id = ?", id)
+		return c.JSON(fiber.Map{"message": "User berhasil dihapus"})
+	})
+
+	// ====================
+	// TRANSACTIONS
+	// ====================
+	api.Get("/transactions", func(c *fiber.Ctx) error {
+		startDate := c.Query("start_date", "")
+		endDate := c.Query("end_date", "")
+
+		query := `SELECT t.id, t.inventory_id, i.nama_barang, t.tipe, t.quantity, t.keterangan, t.timestamp, t.user_id, COALESCE(u.username, 'Unknown') as username 
+		          FROM transactions t
+				  LEFT JOIN inventory i ON t.inventory_id = i.id
+				  LEFT JOIN users u ON t.user_id = u.id`
+		
+		var rows *sql.Rows
+		var err error
+
+		if startDate != "" && endDate != "" {
+			query += " WHERE DATE(t.timestamp) >= ? AND DATE(t.timestamp) <= ? ORDER BY t.timestamp DESC"
+			rows, err = db.Query(query, startDate, endDate)
+		} else {
+			query += " ORDER BY t.timestamp DESC LIMIT 100"
+			rows, err = db.Query(query)
+		}
+
+		if err != nil {
+			return c.Status(500).SendString(err.Error())
+		}
+		defer rows.Close()
+
+		var txs []Transaction
+		for rows.Next() {
+			var tx Transaction
+			var itemName sql.NullString
+			if err := rows.Scan(&tx.ID, &tx.InventoryID, &itemName, &tx.Tipe, &tx.Quantity, &tx.Keterangan, &tx.Timestamp, &tx.UserID, &tx.Username); err == nil {
+				tx.ItemName = itemName.String
+				txs = append(txs, tx)
+			}
+		}
+		if txs == nil {
+			txs = []Transaction{}
+		}
+		return c.JSON(txs)
+	})
+
+	api.Post("/transactions", func(c *fiber.Ctx) error {
+		type TxReq struct {
+			InventoryID int    `json:"inventory_id"`
+			Tipe        string `json:"tipe"` // IN or OUT
+			Quantity    int    `json:"quantity"`
+			Keterangan  string `json:"keterangan"`
+		}
+		req := new(TxReq)
+		if err := c.BodyParser(req); err != nil {
+			return c.Status(400).SendString(err.Error())
+		}
+
+		userID := c.Locals("user_id")
+
+		tx, err := db.Begin()
+		if err != nil {
+			return c.Status(500).SendString("Database error")
+		}
+
+		var currentStok int
+		var itemName string
+		err = tx.QueryRow("SELECT stok, nama_barang FROM inventory WHERE id = ?", req.InventoryID).Scan(&currentStok, &itemName)
+		if err != nil {
+			tx.Rollback()
+			return c.Status(404).SendString("Barang tidak ditemukan")
+		}
+
+		newStok := currentStok
+		if req.Tipe == "IN" {
+			newStok += req.Quantity
+		} else if req.Tipe == "OUT" {
+			newStok -= req.Quantity
+			if newStok < 0 {
+				tx.Rollback()
+				return c.Status(400).JSON(fiber.Map{"message": "Stok tidak mencukupi!"})
+			}
+		} else {
+			tx.Rollback()
+			return c.Status(400).SendString("Tipe transaksi invalid")
+		}
+
+		_, err = tx.Exec("UPDATE inventory SET stok = ? WHERE id = ?", newStok, req.InventoryID)
+		if err != nil {
+			tx.Rollback()
+			return c.Status(500).SendString("Gagal update stok")
+		}
+
+		_, err = tx.Exec("INSERT INTO transactions (inventory_id, tipe, quantity, keterangan, user_id) VALUES (?, ?, ?, ?, ?)", 
+			req.InventoryID, req.Tipe, req.Quantity, req.Keterangan, userID)
+		if err != nil {
+			tx.Rollback()
+			return c.Status(500).SendString("Gagal insert transaksi")
+		}
+
+		// Also record log for backwards compatibility with dashboard widget
+		logAction := "STOK MASUK"
+		if req.Tipe == "OUT" {
+			logAction = "STOK KELUAR"
+		}
+		tx.Exec("INSERT INTO inventory_logs (action, item_name, quantity) VALUES (?, ?, ?)", logAction, itemName, req.Quantity)
+
+		tx.Commit()
+		return c.Status(201).JSON(fiber.Map{"message": "Transaksi berhasil disimpan"})
 	})
 
 	log.Fatal(app.Listen(":8080"))

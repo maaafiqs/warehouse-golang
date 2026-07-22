@@ -12,6 +12,7 @@
     <!-- Libraries -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
 </head>
 <body>
     <!-- LOGIN SCREEN -->
@@ -34,145 +35,313 @@
         </div>
     </div>
 
-    <!-- MAIN APP SCREEN (Hidden by default) -->
-    <div id="appScreen" style="display: none; width: 100%; max-width: 1200px;">
-        <header>
-            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
-                <div style="text-align: left;">
-                    <h1 style="font-size: 2rem;">Warehouse Hub PRO</h1>
-                    <p class="subtitle">Sistem Manajemen Inventaris Enterprise</p>
-                </div>
-                <div style="display: flex; gap: 1rem;">
-                    <button class="btn-secondary" onclick="openSupplierModal()">Manajemen Supplier</button>
-                    <button class="btn-danger" onclick="logout()">Logout</button>
-                </div>
+    <!-- MAIN APP SCREEN -->
+    <div id="appScreen" class="app-container" style="display: none;">
+        
+        <!-- SIDEBAR -->
+        <aside class="sidebar glass-panel">
+            <div class="sidebar-header">
+                <h2>WH-PRO</h2>
+                <p class="subtitle" style="font-size: 0.75rem;">Sistem Manajemen Gudang</p>
             </div>
-        </header>
+            <nav class="sidebar-nav">
+                <button class="nav-item active" onclick="switchMenu('dashboard', this)">📊 Dashboard</button>
+                <button class="nav-item" onclick="switchMenu('inventory', this)">📦 Inventaris</button>
+                <button class="nav-item" onclick="switchMenu('transactions', this)">🔄 Transaksi</button>
+                <button class="nav-item" onclick="switchMenu('reports', this)">📈 Laporan</button>
+                <button class="nav-item" id="menuUsers" onclick="switchMenu('users', this)" style="display: none;">👥 Pengguna</button>
+            </nav>
+            <div class="sidebar-footer">
+                <button class="btn-secondary" onclick="openSupplierModal()" style="font-size: 0.85rem; padding: 0.5rem; margin-bottom: 0.5rem;">🏢 Supplier</button>
+                <button class="btn-danger" onclick="logout()" style="width: 100%;">Logout</button>
+            </div>
+        </aside>
 
-        <!-- Dashboard Widget Section -->
-        <div class="dashboard-stats">
-            <div class="stat-card">
-                <h3>Total Item Tersimpan</h3>
-                <p id="statTotalItem">0</p>
-            </div>
-            <div class="stat-card">
-                <h3>Total Nilai Aset</h3>
-                <p id="statTotalValue">Rp 0</p>
-            </div>
-            <div class="stat-card" style="border-left-color: var(--danger);">
-                <h3>Stok Menipis (Kritis)</h3>
-                <p id="statCritical" style="color: #fca5a5;">0</p>
-            </div>
-        </div>
-
-        <!-- Analytics & Logs Section -->
-        <div class="analytics-container">
-            <div class="glass-panel" style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                <h3 style="margin-bottom: 1rem; width: 100%; text-align: left; font-size: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.5rem;">Distribusi Kategori</h3>
-                <div style="width: 100%; max-width: 250px;">
-                    <canvas id="categoryChart"></canvas>
+        <!-- MAIN CONTENT -->
+        <main class="main-content">
+            <header class="top-header">
+                <h1 id="pageTitle" style="font-size: 1.8rem; margin: 0;">Dashboard Utama</h1>
+                <div class="header-actions">
+                    <button class="btn-secondary" style="width:auto; padding: 0.5rem 1rem; margin:0;" onclick="openScanner()">📷 Scan QR</button>
+                    <div id="stockAlerts" class="alert-icon" onclick="openAlertModal()" style="position: relative; cursor: pointer; padding: 0.5rem; background: rgba(255,255,255,0.05); border-radius: 0.5rem; font-size: 1.2rem;">
+                        🔔 <span id="alertBadge" class="badge badge-stok-kritis" style="display:none; position:absolute; top:-5px; right:-5px; font-size: 0.6rem; padding: 0.1rem 0.4rem;">0</span>
+                    </div>
+                    <div id="currentUserBadge" class="user-badge" style="background: var(--primary); padding: 0.5rem 1rem; border-radius: 2rem; font-weight: bold; font-size: 0.85rem;">User</div>
                 </div>
-            </div>
-            <div class="glass-panel" style="overflow: hidden; display: flex; flex-direction: column;">
-                <h3 style="margin-bottom: 1rem; font-size: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.5rem;">Log Riwayat Inventaris</h3>
-                <div id="historyLogs" class="logs-container">
-                    <div style="text-align:center; font-size: 0.8rem; color: var(--text-muted);">Memuat log...</div>
-                </div>
-            </div>
-        </div>
+            </header>
 
-        <div class="container">
-            <!-- Form Panel -->
-            <div class="glass-panel">
-                <h2 id="formTitle">
-                    <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 14.66V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5.34"></path><polygon points="18 2 22 6 12 16 8 16 8 12 18 2"></polygon></svg>
-                    Tambah Item
-                </h2>
-                <form id="itemForm">
-                    <input type="hidden" id="itemId">
+            <!-- SECTION: DASHBOARD -->
+            <section id="sec-dashboard" class="page-section active">
+                <div class="dashboard-stats">
+                    <div class="stat-card">
+                        <h3>Total Item Tersimpan</h3>
+                        <p id="statTotalItem">0</p>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Total Nilai Aset</h3>
+                        <p id="statTotalValue">Rp 0</p>
+                    </div>
+                    <div class="stat-card" style="border-left-color: var(--danger);">
+                        <h3>Stok Menipis (Kritis)</h3>
+                        <p id="statCritical" style="color: #fca5a5;">0</p>
+                    </div>
+                </div>
+
+                <div class="analytics-container">
+                    <div class="glass-panel" style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                        <h3 style="margin-bottom: 1rem; width: 100%; text-align: left; font-size: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.5rem;">Distribusi Kategori</h3>
+                        <div style="width: 100%; max-width: 250px;">
+                            <canvas id="categoryChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="glass-panel" style="overflow: hidden; display: flex; flex-direction: column;">
+                        <h3 style="margin-bottom: 1rem; font-size: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.5rem;">Log Riwayat Inventaris (Legacy)</h3>
+                        <div id="historyLogs" class="logs-container">
+                            <div style="text-align:center; font-size: 0.8rem; color: var(--text-muted);">Memuat log...</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION: INVENTORY -->
+            <section id="sec-inventory" class="page-section">
+                <div class="container">
+                    <!-- Form Panel -->
+                    <div class="glass-panel">
+                        <h2 id="formTitle">
+                            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 14.66V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5.34"></path><polygon points="18 2 22 6 12 16 8 16 8 12 18 2"></polygon></svg>
+                            Tambah Item
+                        </h2>
+                        <form id="itemForm">
+                            <input type="hidden" id="itemId">
+                            
+                            <!-- File Upload Image -->
+                            <div class="form-group" style="text-align: center; margin-bottom: 1.5rem;">
+                                <label>Foto Produk (Opsional)</label>
+                                <div class="image-preview" id="imagePreviewContainer" onclick="document.getElementById('itemImage').click()">
+                                    <span id="imagePreviewText">Klik untuk Upload Foto</span>
+                                    <img id="imagePreview" src="" style="display: none; width: 100%; height: 100%; object-fit: cover; border-radius: 0.5rem;">
+                                </div>
+                                <input type="file" id="itemImage" accept="image/*" style="display: none;" onchange="previewImage(this)">
+                            </div>
+
+                            <div class="form-group">
+                                <label>Kode Barang</label>
+                                <div style="display: flex; gap: 0.5rem;">
+                                    <input type="text" id="kodeBarang" placeholder="Contoh: PRD-001" required autocomplete="off">
+                                    <button type="button" class="btn-secondary" style="margin-top: 0; width: auto; padding: 0 1rem;" onclick="generateCode()" title="Generate Kode Otomatis">⚙️</button>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Nama Barang</label>
+                                <input type="text" id="namaBarang" placeholder="Contoh: Baut Baja 10mm" required autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label>Kategori</label>
+                                <input type="text" id="kategori" placeholder="Contoh: Hardware" required autocomplete="off" list="kategoriList">
+                                <datalist id="kategoriList"></datalist>
+                            </div>
+                            <div class="form-group">
+                                <label>Supplier (Opsional)</label>
+                                <select id="supplierSelect" class="custom-select" style="width: 100%; padding: 0.75rem 1rem;">
+                                    <option value="">-- Pilih Supplier --</option>
+                                </select>
+                            </div>
+                            <div class="row-2">
+                                <div class="form-group">
+                                    <label>Stok Awal</label>
+                                    <input type="number" id="stok" placeholder="0" required min="0">
+                                </div>
+                                <div class="form-group">
+                                    <label>Stok Minimum</label>
+                                    <input type="number" id="stokMinimum" placeholder="0" required min="0" value="0">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Harga (Rp)</label>
+                                <input type="number" id="harga" placeholder="0" required min="0">
+                            </div>
+                            <button type="submit" class="btn-primary" id="btnSubmit">Simpan Data</button>
+                            <button type="button" class="btn-secondary" style="display: none;" id="btnCancel" onclick="resetForm()">Batal Edit</button>
+                        </form>
+                    </div>
+
+                    <!-- List Panel -->
+                    <div class="glass-panel" style="padding-right: 1rem;">
+                        <div class="table-header-controls">
+                            <h2 style="margin: 0; border: none; padding: 0; min-width: max-content;">Daftar Inventaris</h2>
+                            <div class="control-group">
+                                <button class="btn-export" onclick="exportCSV()">Ekspor CSV 📥</button>
+                                <div class="search-box">
+                                    <input type="text" id="searchInput" placeholder="Cari barang..." autocomplete="off">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="table-wrapper">
+                            <table id="inventoryTable">
+                                <thead>
+                                    <tr>
+                                        <th>Foto</th>
+                                        <th>Detail Item</th>
+                                        <th>Harga Satuan</th>
+                                        <th>Stok</th>
+                                        <th>Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tableBody">
+                                    <tr><td colspan="5" style="text-align:center;">Memuat data...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="pagination-controls" style="display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem;">
+                            <button id="btnPrevPage" class="btn-secondary" style="width: auto; margin:0;" onclick="changePage(-1)">Sebelumnya</button>
+                            <span id="pageInfo" style="font-size: 0.9rem; color: var(--text-muted);">Halaman 1 dari 1</span>
+                            <button id="btnNextPage" class="btn-secondary" style="width: auto; margin:0;" onclick="changePage(1)">Selanjutnya</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION: TRANSACTIONS -->
+            <section id="sec-transactions" class="page-section">
+                <div class="container">
+                    <div class="glass-panel">
+                        <h2>Catat Transaksi</h2>
+                        <form id="txForm">
+                            <div class="form-group">
+                                <label>Barang</label>
+                                <select id="txItem" class="custom-select" style="width: 100%; padding: 0.75rem 1rem;" required>
+                                    <option value="">-- Pilih Barang --</option>
+                                </select>
+                            </div>
+                            <div class="row-2">
+                                <div class="form-group">
+                                    <label>Tipe Transaksi</label>
+                                    <select id="txTipe" class="custom-select" style="width: 100%; padding: 0.75rem 1rem;" required>
+                                        <option value="IN">Stok Masuk (IN)</option>
+                                        <option value="OUT">Stok Keluar (OUT)</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Jumlah (Qty)</label>
+                                    <input type="number" id="txQty" required min="1" value="1">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Keterangan / Referensi</label>
+                                <input type="text" id="txKeterangan" placeholder="Contoh: Pembelian / Penjualan" required autocomplete="off">
+                            </div>
+                            <button type="submit" class="btn-primary" id="btnTxSubmit">Simpan Transaksi</button>
+                        </form>
+                    </div>
                     
-                    <!-- File Upload Image -->
-                    <div class="form-group" style="text-align: center; margin-bottom: 1.5rem;">
-                        <label>Foto Produk (Opsional)</label>
-                        <div class="image-preview" id="imagePreviewContainer" onclick="document.getElementById('itemImage').click()">
-                            <span id="imagePreviewText">Klik untuk Upload Foto</span>
-                            <img id="imagePreview" src="" style="display: none; width: 100%; height: 100%; object-fit: cover; border-radius: 0.5rem;">
+                    <div class="glass-panel">
+                        <h2>Riwayat Transaksi Terbaru</h2>
+                        <div class="table-wrapper">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Waktu</th>
+                                        <th>Barang</th>
+                                        <th>Tipe</th>
+                                        <th>Qty</th>
+                                        <th>Keterangan</th>
+                                        <th>User</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="txTableBody">
+                                    <tr><td colspan="6" style="text-align:center;">Memuat data...</td></tr>
+                                </tbody>
+                            </table>
                         </div>
-                        <input type="file" id="itemImage" accept="image/*" style="display: none;" onchange="previewImage(this)">
                     </div>
+                </div>
+            </section>
 
-                    <div class="form-group">
-                        <label>Kode Barang</label>
-                        <div style="display: flex; gap: 0.5rem;">
-                            <input type="text" id="kodeBarang" placeholder="Contoh: PRD-001" required autocomplete="off">
-                            <button type="button" class="btn-secondary" style="margin-top: 0; width: auto; padding: 0 1rem;" onclick="generateCode()" title="Generate Kode Otomatis">⚙️</button>
+            <!-- SECTION: REPORTS -->
+            <section id="sec-reports" class="page-section">
+                <div class="glass-panel" style="margin-bottom: 2rem;">
+                    <h2>Laporan Transaksi</h2>
+                    <form id="reportForm" style="display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap;">
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label>Dari Tanggal</label>
+                            <input type="date" id="repStartDate" required>
                         </div>
-                    </div>
-                    <div class="form-group">
-                        <label>Nama Barang</label>
-                        <input type="text" id="namaBarang" placeholder="Contoh: Baut Baja 10mm" required autocomplete="off">
-                    </div>
-                    <div class="form-group">
-                        <label>Kategori</label>
-                        <input type="text" id="kategori" placeholder="Contoh: Hardware" required autocomplete="off" list="kategoriList">
-                        <datalist id="kategoriList"></datalist>
-                    </div>
-                    <div class="form-group">
-                        <label>Supplier (Opsional)</label>
-                        <select id="supplierSelect" class="custom-select" style="width: 100%; padding: 0.75rem 1rem;">
-                            <option value="">-- Pilih Supplier --</option>
-                        </select>
-                    </div>
-                    <div class="row-2">
-                        <div class="form-group">
-                            <label>Stok</label>
-                            <input type="number" id="stok" placeholder="0" required min="0">
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label>Sampai Tanggal</label>
+                            <input type="date" id="repEndDate" required>
                         </div>
-                        <div class="form-group">
-                            <label>Harga (Rp)</label>
-                            <input type="number" id="harga" placeholder="0" required min="0">
-                        </div>
+                        <button type="submit" class="btn-primary" style="width: auto; padding: 0.75rem 1.5rem;">Tampilkan Laporan</button>
+                        <button type="button" class="btn-export" onclick="exportReportCSV()" style="margin-left: auto;">Download CSV 📥</button>
+                    </form>
+                </div>
+                <div class="glass-panel">
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Waktu</th>
+                                    <th>Barang</th>
+                                    <th>Tipe</th>
+                                    <th>Qty</th>
+                                    <th>Keterangan</th>
+                                    <th>User</th>
+                                </tr>
+                            </thead>
+                            <tbody id="reportTableBody">
+                                <tr><td colspan="6" style="text-align:center;">Silakan pilih tanggal laporan.</td></tr>
+                            </tbody>
+                        </table>
                     </div>
-                    <button type="submit" class="btn-primary" id="btnSubmit">Simpan Data</button>
-                    <button type="button" class="btn-secondary" style="display: none;" id="btnCancel" onclick="resetForm()">Batal Edit</button>
-                </form>
-            </div>
+                </div>
+            </section>
 
-            <!-- List Panel -->
-            <div class="glass-panel" style="padding-right: 1rem;">
-                <div class="table-header-controls">
-                    <h2 style="margin: 0; border: none; padding: 0; min-width: max-content;">Daftar Inventaris</h2>
-                    <div class="control-group">
-                        <button class="btn-export" onclick="exportCSV()">Ekspor CSV 📥</button>
-                        <div class="search-box">
-                            <input type="text" id="searchInput" placeholder="Cari barang..." autocomplete="off">
+            <!-- SECTION: USERS -->
+            <section id="sec-users" class="page-section">
+                <div class="container">
+                    <div class="glass-panel">
+                        <h2>Tambah Pengguna Baru</h2>
+                        <form id="userForm">
+                            <div class="form-group">
+                                <label>Username</label>
+                                <input type="text" id="regUsername" required autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label>Password</label>
+                                <input type="password" id="regPassword" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Role / Peran</label>
+                                <select id="regRole" class="custom-select" style="width: 100%; padding: 0.75rem 1rem;">
+                                    <option value="staff">Staff Gudang</option>
+                                    <option value="admin">Admin</option>
+                                </select>
+                            </div>
+                            <button type="submit" class="btn-primary">Simpan Pengguna</button>
+                        </form>
+                    </div>
+                    <div class="glass-panel">
+                        <h2>Daftar Pengguna</h2>
+                        <div class="table-wrapper">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Username</th>
+                                        <th>Role</th>
+                                        <th>Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="usersTableBody">
+                                    <tr><td colspan="4" style="text-align:center;">Memuat data...</td></tr>
+                                </tbody>
+                            </table>
                         </div>
                     </div>
                 </div>
-                <div class="table-wrapper">
-                    <table id="inventoryTable">
-                        <thead>
-                            <tr>
-                                <th>Foto</th>
-                                <th>Detail Item</th>
-                                <th>Harga Satuan</th>
-                                <th>Stok</th>
-                                <th>Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody id="tableBody">
-                            <tr><td colspan="5" style="text-align:center;">Memuat data...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-                <!-- Pagination Controls -->
-                <div class="pagination-controls" style="display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem;">
-                    <button id="btnPrevPage" class="btn-secondary" style="width: auto; margin:0;" onclick="changePage(-1)">Sebelumnya</button>
-                    <span id="pageInfo" style="font-size: 0.9rem; color: var(--text-muted);">Halaman 1 dari 1</span>
-                    <button id="btnNextPage" class="btn-secondary" style="width: auto; margin:0;" onclick="changePage(1)">Selanjutnya</button>
-                </div>
-            </div>
-        </div>
+            </section>
+
+        </main>
     </div>
 
     <!-- MODALS -->
@@ -199,7 +368,7 @@
                     <input type="text" id="suppNama" required autocomplete="off">
                 </div>
                 <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 120px;">
-                    <label>Kontak</label>
+                    <label>Kontak (Opsional 628...)</label>
                     <input type="text" id="suppKontak" required autocomplete="off">
                 </div>
                 <button type="submit" class="btn-primary" style="width: auto; padding: 0.75rem 1.5rem;">Tambah</button>
@@ -209,6 +378,39 @@
                 <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
                     <thead><tr><th>Nama</th><th>Kontak</th><th>Aksi</th></tr></thead>
                     <tbody id="supplierTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal QR Scanner -->
+    <div id="scannerModal" class="overlay-modal" style="display: none;">
+        <div class="glass-panel" style="width: 400px; max-width: 95vw; position: relative; text-align: center;">
+            <button class="close-btn" onclick="closeScannerModal()">&times;</button>
+            <h2 style="margin-bottom: 1rem;">Scan QR Barang</h2>
+            <div id="qr-reader" style="width: 100%; background: #fff; border-radius: 0.5rem; overflow: hidden; padding: 10px;"></div>
+            <p style="margin-top: 1rem; font-size: 0.85rem; color: var(--text-muted);">Arahkan kamera ke QR Code barang</p>
+        </div>
+    </div>
+
+    <!-- Modal Alerts Minimum Stock -->
+    <div id="alertModal" class="overlay-modal" style="display: none;">
+        <div class="glass-panel" style="width: 700px; max-width: 95vw; position: relative;">
+            <button class="close-btn" onclick="closeModal('alertModal')">&times;</button>
+            <h2 style="margin-bottom: 1rem; color: #fca5a5;">Peringatan Stok Kritis</h2>
+            <p style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 1rem;">Barang-barang berikut memiliki stok di bawah batas minimum.</p>
+            <div class="table-wrapper" style="max-height: 300px; overflow-y: auto;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
+                    <thead>
+                        <tr>
+                            <th>Barang</th>
+                            <th>Stok / Min</th>
+                            <th>Supplier</th>
+                            <th>Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="alertTableBody">
+                    </tbody>
                 </table>
             </div>
         </div>
